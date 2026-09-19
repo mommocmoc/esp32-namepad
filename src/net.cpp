@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
+#include <ArduinoJson.h>
 #include <string>
 
 #if __has_include("../secrets.h")
@@ -20,6 +21,7 @@
 static AsyncWebServer server(80);
 static DNSServer dnsServer;
 static DrawingCallback s_drawingCb = nullptr;
+static SelectCallback s_selectCb = nullptr;
 static const IPAddress apIP(192, 168, 4, 1);
 static const IPAddress netMsk(255, 255, 255, 0);
 
@@ -43,8 +45,9 @@ static void send_index_html(AsyncWebServerRequest *request) {
   }
 }
 
-void net_init(DrawingCallback onDrawingReceived) {
+void net_init(DrawingCallback onDrawingReceived, SelectCallback onDrawingSelected) {
   s_drawingCb = onDrawingReceived;
+  s_selectCb = onDrawingSelected;
 
   Serial.println("\n[WiFi] Initializing SoftAP...");
   WiFi.mode(WIFI_AP);
@@ -78,18 +81,15 @@ void net_init(DrawingCallback onDrawingReceived) {
   });
 
   // Routes: Captive Portal Auto-detection URLs
-  // Apple iOS / macOS Captive Network Assistant
   server.on("/hotspot-detect.html", HTTP_GET, [](AsyncWebServerRequest *request) {
     send_index_html(request);
   });
-  // Android / ChromeOS Captive Portal Check
   server.on("/generate_204", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->redirect("http://192.168.4.1/");
   });
   server.on("/gen_204", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->redirect("http://192.168.4.1/");
   });
-  // Windows Captive Portal Check
   server.on("/ncsi.txt", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->redirect("http://192.168.4.1/");
   });
@@ -100,6 +100,68 @@ void net_init(DrawingCallback onDrawingReceived) {
   // Route: GET /health
   server.on("/health", HTTP_GET, [](AsyncWebServerRequest *request) {
     request->send(200, "application/json", "{\"ok\":true,\"v\":1}");
+  });
+
+  // Route: GET /gallery (list or single item)
+  server.on("/gallery", HTTP_GET, [](AsyncWebServerRequest *request) {
+    if (request->hasParam("id")) {
+      int id = request->getParam("id")->value().toInt();
+      std::string json;
+      if (storage_get_raw_json_by_id(id, json)) {
+        request->send(200, "application/json", json.c_str());
+        return;
+      }
+      request->send(404, "application/json", "{\"ok\":false,\"err\":\"not_found\"}");
+      return;
+    }
+
+    auto items = storage_get_gallery_items();
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    for (const auto &it : items) {
+      JsonObject obj = arr.add<JsonObject>();
+      obj["id"] = it.id;
+      obj["strokes"] = it.strokeCount;
+      char bgHex[8];
+      uint8_t r = ((it.bg >> 11) & 0x1F) * 255 / 31;
+      uint8_t g = ((it.bg >> 5) & 0x3F) * 255 / 63;
+      uint8_t b = (it.bg & 0x1F) * 255 / 31;
+      snprintf(bgHex, sizeof(bgHex), "#%02X%02X%02X", r, g, b);
+      obj["bg"] = bgHex;
+    }
+    String out;
+    serializeJson(doc, out);
+    request->send(200, "application/json", out);
+  });
+
+  // Route: POST /gallery/show?id=X
+  server.on("/gallery/show", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("id")) {
+      request->send(400, "application/json", "{\"ok\":false,\"err\":\"missing_id\"}");
+      return;
+    }
+    int id = request->getParam("id")->value().toInt();
+    Drawing d;
+    if (storage_load_drawing_by_id(id, d)) {
+      if (s_selectCb) s_selectCb(d);
+      request->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      request->send(404, "application/json", "{\"ok\":false,\"err\":\"not_found\"}");
+    }
+  });
+
+  // Route: POST /gallery/delete?id=X
+  server.on("/gallery/delete", HTTP_POST, [](AsyncWebServerRequest *request) {
+    if (!request->hasParam("id")) {
+      request->send(400, "application/json", "{\"ok\":false,\"err\":\"missing_id\"}");
+      return;
+    }
+    int id = request->getParam("id")->value().toInt();
+    if (storage_delete_drawing_by_id(id)) {
+      request->send(200, "application/json", "{\"ok\":true}");
+    } else {
+      request->send(404, "application/json", "{\"ok\":false,\"err\":\"not_found\"}");
+    }
   });
 
   // Route: POST /draw
@@ -165,6 +227,5 @@ void net_init(DrawingCallback onDrawingReceived) {
 }
 
 void net_poll(void) {
-  // Process Captive Portal DNS requests
   dnsServer.processNextRequest();
 }

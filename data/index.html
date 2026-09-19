@@ -250,6 +250,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:16px;min-height:
   <div class="bar">
     <h1>꼬물꼬물 <em>그림판</em></h1>
     <div class="spacer"></div>
+    <button class="gear" id="galleryBtn" aria-label="보물상자" title="보물상자" style="margin-right:6px">
+      <span style="font-size:20px;line-height:1">🎁</span>
+    </button>
     <button class="gear" id="gear" aria-label="어른 설정">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/>
@@ -324,6 +327,21 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:16px;min-height:
     <div class="row">
       <button id="copy">복사</button>
       <button class="primary" id="close">닫기</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="gallerySheet">
+  <div class="box" style="max-width:540px; max-height:85vh; display:flex; flex-direction:column; gap:12px;">
+    <div style="display:flex; align-items:center; justify-content:space-between;">
+      <h3 style="margin:0;">내 그림 보물상자 🎁</h3>
+      <span id="galleryCount" style="font-size:13px; color:var(--ink-soft);">0 / 100</span>
+    </div>
+    <div id="galleryGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:10px; overflow-y:auto; padding:6px 2px; max-height:55vh;">
+      <div style="grid-column:1/-1; text-align:center; padding:30px 0; color:var(--ink-soft);">그림들을 불러오는 중...</div>
+    </div>
+    <div class="row">
+      <button class="primary" id="galleryClose">닫기</button>
     </div>
   </div>
 </div>
@@ -630,6 +648,121 @@ document.getElementById('copy').onclick = () => {
   navigator.clipboard?.writeText(ta.value);
 };
 sheet.addEventListener('click', e => { if (e.target === sheet) document.getElementById('close').click(); });
+
+/* ── gallery modal ── */
+const gallerySheet = document.getElementById('gallerySheet');
+const galleryGrid = document.getElementById('galleryGrid');
+const galleryCount = document.getElementById('galleryCount');
+
+document.getElementById('galleryBtn').onclick = () => {
+  gallerySheet.setAttribute('open', '');
+  loadGallery();
+};
+document.getElementById('galleryClose').onclick = () => {
+  gallerySheet.removeAttribute('open');
+};
+gallerySheet.addEventListener('click', e => { if (e.target === gallerySheet) gallerySheet.removeAttribute('open'); });
+
+async function loadGallery() {
+  let base = '';
+  try { base = (localStorage.getItem('boardUrl') || '').trim().replace(/\/+$/, ''); } catch(e){}
+  galleryGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px 0; color:var(--ink-soft);">그림들을 불러오는 중...</div>';
+
+  try {
+    const res = await fetch(base + '/gallery');
+    if (!res.ok) throw new Error(res.status);
+    const items = await res.json();
+    galleryCount.textContent = items.length + ' / 100';
+
+    if (!items.length) {
+      galleryGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px 0; color:var(--ink-soft);">아직 저장된 그림이 없어요!</div>';
+      return;
+    }
+
+    galleryGrid.innerHTML = '';
+    // Show newest first
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      const card = document.createElement('div');
+      card.style.cssText = 'background:var(--surface-2); border-radius:12px; padding:8px; display:flex; flex-direction:column; align-items:center; gap:6px; box-shadow:var(--shadow-sm); border:1px solid var(--line); position:relative;';
+
+      const thumb = document.createElement('canvas');
+      thumb.width = 120;
+      thumb.height = 160;
+      thumb.style.cssText = 'width:100%; height:auto; border-radius:8px; background:' + item.bg + '; cursor:pointer;';
+      const tctx = thumb.getContext('2d');
+
+      fetch(base + '/gallery?id=' + item.id).then(r => r.json()).then(data => {
+        tctx.fillStyle = data.bg || '#FFFFFF';
+        tctx.fillRect(0, 0, 120, 160);
+        tctx.lineCap = 'round'; tctx.lineJoin = 'round';
+        const sc = 120 / W;
+        for (let s = 0; s < (data.s || []).length; s++) {
+          const st = data.s[s], p = st.p, n = p.length >> 1;
+          if (!n) continue;
+          tctx.strokeStyle = st.c; tctx.fillStyle = st.c; tctx.lineWidth = Math.max(1.5, st.t * sc);
+          if (n === 1) {
+            tctx.beginPath(); tctx.arc(p[0]*sc, p[1]*sc, (st.t*sc)/2, 0, 6.2832); tctx.fill();
+            continue;
+          }
+          tctx.beginPath();
+          for (let pi = 0; pi < n; pi++) {
+            const px = p[pi*2]*sc, py = p[pi*2+1]*sc;
+            pi ? tctx.lineTo(px, py) : tctx.moveTo(px, py);
+          }
+          tctx.stroke();
+        }
+      }).catch(()=>{});
+
+      thumb.onclick = async () => {
+        try {
+          const r = await fetch(base + '/gallery?id=' + item.id);
+          const data = await r.json();
+          pushUndo();
+          state.strokes = (data.s || []).map(s => ({c: s.c, t: s.t, p: s.p.slice()}));
+          state.bg = data.bg || '#FFFFFF';
+          state.wiggle = (data.wig !== 0);
+          wiggleBtn.setAttribute('aria-pressed', String(state.wiggle));
+          [...papers.children].forEach(c => c.setAttribute('aria-pressed', String(c.style.background === state.bg)));
+          bump(); draw();
+          fetch(base + '/gallery/show?id=' + item.id, {method: 'POST'}).catch(()=>{});
+          gallerySheet.removeAttribute('open');
+          statusEl.className = 'status ok'; statusEl.textContent = '그림을 불러왔어요!';
+        } catch(e) {
+          alert('불러오기 실패');
+        }
+      };
+
+      const metaRow = document.createElement('div');
+      metaRow.style.cssText = 'display:flex; width:100%; justify-content:space-between; align-items:center; font-size:12px; color:var(--ink-soft);';
+      metaRow.innerHTML = '<span>#' + item.id + '</span>';
+
+      const delBtn = document.createElement('button');
+      delBtn.innerHTML = '🗑️';
+      delBtn.style.cssText = 'padding:2px 4px; font-size:14px; border-radius:6px; cursor:pointer;';
+      delBtn.title = '삭제';
+      delBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm('#' + item.id + ' 그림을 지울까요?')) return;
+        try {
+          const dr = await fetch(base + '/gallery/delete?id=' + item.id, {method: 'POST'});
+          if (dr.ok) {
+            loadGallery();
+          }
+        } catch(err) {
+          alert('삭제 실패');
+        }
+      };
+      metaRow.appendChild(delBtn);
+
+      card.appendChild(thumb);
+      card.appendChild(metaRow);
+      galleryGrid.appendChild(card);
+    }
+  } catch (err) {
+    galleryGrid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px 0; color:var(--accent);">보드와 연결할 수 없어요.</div>';
+  }
+}
 
 /* ── 예시 그림: 열자마자 뭐가 되는 화면인지 보이도록 ── */
 state.strokes = [

@@ -4,6 +4,7 @@
 #include <math.h>
 
 LGFX::LGFX(void) {
+  // --- SPI bus ---
   {
     auto cfg = _bus_instance.config();
     cfg.spi_host = SPI2_HOST;
@@ -20,6 +21,7 @@ LGFX::LGFX(void) {
     _bus_instance.config(cfg);
     _panel_instance.setBus(&_bus_instance);
   }
+  // --- Panel ---
   {
     auto cfg = _panel_instance.config();
     cfg.pin_cs           = BSP_PIN_LCD_CS;
@@ -39,6 +41,7 @@ LGFX::LGFX(void) {
     cfg.bus_shared       = true;  // Shares SPI bus with SD card
     _panel_instance.config(cfg);
   }
+  // --- Backlight ---
   {
     auto cfg = _light_instance.config();
     cfg.pin_bl = BSP_PIN_LCD_BL;
@@ -47,6 +50,24 @@ LGFX::LGFX(void) {
     cfg.pwm_channel = 7;
     _light_instance.config(cfg);
     _panel_instance.setLight(&_light_instance);
+  }
+  // --- Touch (CST816S via I2C) ---
+  {
+    auto cfg = _touch_instance.config();
+    cfg.i2c_port = 0;
+    cfg.i2c_addr = 0x15;
+    cfg.pin_sda = BSP_PIN_TP_SDA;
+    cfg.pin_scl = BSP_PIN_TP_SCL;
+    cfg.pin_int = -1;
+    cfg.pin_rst = -1;
+    cfg.freq = 400000;
+    cfg.x_min = 0;
+    cfg.x_max = 239;
+    cfg.y_min = 0;
+    cfg.y_max = 319;
+    cfg.offset_rotation = 0;
+    _touch_instance.config(cfg);
+    _panel_instance.setTouch(&_touch_instance);
   }
   setPanel(&_panel_instance);
 }
@@ -162,4 +183,47 @@ void render_drawing_frame(const Drawing &drawing, int frame) {
 
   canvas.pushSprite(0, 0);
   bsp_spi_unlock();
+}
+
+static bool s_is_touching = false;
+static int32_t s_touch_start_x = 0;
+static int32_t s_touch_start_y = 0;
+static int32_t s_touch_last_x = 0;
+static int32_t s_touch_last_y = 0;
+static uint32_t s_touch_start_time = 0;
+
+TouchGesture bsp_display_poll_touch(void) {
+  int32_t tx = 0, ty = 0;
+  bool touched = lcd.getTouch(&tx, &ty);
+
+  if (touched) {
+    if (!s_is_touching) {
+      s_is_touching = true;
+      s_touch_start_x = tx;
+      s_touch_start_y = ty;
+      s_touch_start_time = millis();
+    }
+    s_touch_last_x = tx;
+    s_touch_last_y = ty;
+    return TouchGesture::NONE;
+  } else if (s_is_touching) {
+    s_is_touching = false;
+    uint32_t dt = millis() - s_touch_start_time;
+    int32_t dx = s_touch_last_x - s_touch_start_x;
+    int32_t dy = s_touch_last_y - s_touch_start_y;
+
+    if (dt < 1000) {
+      if (dx < -35) {
+        Serial.println("[Touch] Swipe Left -> Next");
+        return TouchGesture::SWIPE_LEFT;
+      } else if (dx > 35) {
+        Serial.println("[Touch] Swipe Right -> Prev");
+        return TouchGesture::SWIPE_RIGHT;
+      } else if (abs(dx) < 25 && abs(dy) < 25) {
+        Serial.println("[Touch] Tap");
+        return TouchGesture::TAP;
+      }
+    }
+  }
+  return TouchGesture::NONE;
 }

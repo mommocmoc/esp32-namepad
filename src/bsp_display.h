@@ -22,10 +22,18 @@
 #define LCD_WIDTH         240
 #define LCD_HEIGHT        320
 
+enum class TouchGesture {
+  NONE,
+  SWIPE_LEFT,
+  SWIPE_RIGHT,
+  TAP
+};
+
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ST7789  _panel_instance;
   lgfx::Bus_SPI       _bus_instance;
   lgfx::Light_PWM     _light_instance;
+  lgfx::Touch_CST816S _touch_instance;
 
 public:
   LGFX(void);
@@ -37,3 +45,4 @@ extern LGFX_Sprite canvas;
 void bsp_display_init(void);
 void bsp_display_set_backlight(uint8_t percent);
 void render_drawing_frame(const Drawing &drawing, int frame);
+TouchGesture bsp_display_poll_touch(void);

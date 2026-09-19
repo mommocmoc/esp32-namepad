@@ -17,10 +17,20 @@ void onDrawingReceived(const Drawing &newDrawing, const char *rawJson, size_t le
     g_lastFrame = -1;
     xSemaphoreGive(g_drawingMux);
 
-    // Save to SD card gallery
+    // Save to LittleFS internal storage
     storage_save_to_gallery(rawJson, length);
     Serial.printf("[APP] New drawing received: %u strokes, wig=%d, fps=%d, frames=%d\n",
                   (unsigned)g_drawing.strokes.size(), g_drawing.wiggle, g_drawing.fps, g_drawing.frames);
+  }
+}
+
+void onDrawingSelected(const Drawing &selectedDrawing) {
+  if (xSemaphoreTake(g_drawingMux, pdMS_TO_TICKS(500)) == pdTRUE) {
+    g_drawing = selectedDrawing;
+    g_needsRedraw = true;
+    g_lastFrame = -1;
+    xSemaphoreGive(g_drawingMux);
+    Serial.printf("[APP] Drawing selected: %u strokes\n", (unsigned)g_drawing.strokes.size());
   }
 }
 
@@ -49,8 +59,8 @@ void setup() {
   }
   g_needsRedraw = true;
 
-  // 5) Network & WebServer
-  net_init(onDrawingReceived);
+  // 5) Network, SoftAP & Captive Portal
+  net_init(onDrawingReceived, onDrawingSelected);
 
   Serial.printf("[APP] Setup complete. Free heap: %u, Free PSRAM: %u\n",
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
@@ -59,6 +69,29 @@ void setup() {
 void loop() {
   net_poll();
 
+  // 1) Poll touch gestures on the 2-inch LCD
+  TouchGesture gesture = bsp_display_poll_touch();
+  if (gesture == TouchGesture::SWIPE_LEFT) {
+    // Next drawing
+    if (xSemaphoreTake(g_drawingMux, pdMS_TO_TICKS(200)) == pdTRUE) {
+      if (storage_next_drawing(g_drawing)) {
+        g_needsRedraw = true;
+        g_lastFrame = -1;
+      }
+      xSemaphoreGive(g_drawingMux);
+    }
+  } else if (gesture == TouchGesture::SWIPE_RIGHT) {
+    // Previous drawing
+    if (xSemaphoreTake(g_drawingMux, pdMS_TO_TICKS(200)) == pdTRUE) {
+      if (storage_prev_drawing(g_drawing)) {
+        g_needsRedraw = true;
+        g_lastFrame = -1;
+      }
+      xSemaphoreGive(g_drawingMux);
+    }
+  }
+
+  // 2) Render loop
   if (xSemaphoreTake(g_drawingMux, pdMS_TO_TICKS(20)) == pdTRUE) {
     bool wig = g_drawing.wiggle;
     int fps = g_drawing.fps > 0 ? g_drawing.fps : 8;
