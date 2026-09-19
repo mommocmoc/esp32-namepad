@@ -134,6 +134,17 @@ static inline void draw_thick_segment(LGFX_Sprite &spr, float x0, float y0, floa
 void render_drawing_frame(const Drawing &drawing, int frame) {
   if (!bsp_spi_lock(50)) return;
 
+  // Adapt display rotation & sprite size to drawing dimensions
+  // Landscape: 320x240 (rotation 1), Portrait: 240x320 (rotation 0)
+  uint8_t targetRotation = (drawing.width == 320 && drawing.height == 240) ? 1 : 0;
+  if (lcd.getRotation() != targetRotation) {
+    lcd.setRotation(targetRotation);
+    canvas.deleteSprite();
+    canvas.setPsram(true);
+    canvas.setColorDepth(16);
+    canvas.createSprite(drawing.width, drawing.height);
+  }
+
   canvas.fillScreen(drawing.bg);
 
   for (size_t s = 0; s < drawing.strokes.size(); s++) {
@@ -213,6 +224,8 @@ TouchGesture bsp_display_poll_touch(void) {
     int32_t dy = s_touch_last_y - s_touch_start_y;
 
     if (dt < 1000) {
+      bool isLandscape = (lcd.getRotation() == 1);
+      // In landscape (rotation 1), swipe left/right is along the screen's horizontal axis
       if (dx < -35) {
         Serial.println("[Touch] Swipe Left -> Next");
         return TouchGesture::SWIPE_LEFT;

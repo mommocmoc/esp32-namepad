@@ -21,7 +21,8 @@ ParseResult parseDrawingJson(const char *jsonStr, size_t length, Drawing &outDra
 
   int w = doc["w"] | 0;
   int h = doc["h"] | 0;
-  if (w != 240 || h != 320) {
+  // Support both portrait (240x320) and landscape (320x240)
+  if (!((w == 240 && h == 320) || (w == 320 && h == 240))) {
     return ParseResult::BAD_REQUEST;
   }
 
@@ -76,8 +77,8 @@ ParseResult parseDrawingJson(const char *jsonStr, size_t length, Drawing &outDra
     for (size_t i = 0; i < numCoords; i += 2) {
       float x = pArr[i].as<float>();
       float y = pArr[i + 1].as<float>();
-      x = std::max(0.0f, std::min(240.0f, x));
-      y = std::max(0.0f, std::min(320.0f, y));
+      x = std::max(0.0f, std::min((float)w, x));
+      y = std::max(0.0f, std::min((float)h, y));
       stroke.points.push_back(x);
       stroke.points.push_back(y);
     }

@@ -1,9 +1,31 @@
-# 꼬물꼬물 그림판 (wiggle-pad)
+# CLAUDE.md
 
-아이패드로 그린 아이 그림을 집 안 와이파이를 통해 ESP32-S3 보드로 보내고,
-2인치 LCD에서 선이 꿈틀거리며 살아 움직이게 그려주는 장치.
+> **Notice for AI Agents & Engineers**:
+> Please refer to **[AGENT.md](./AGENT.md)** for full project architecture, hardware pinouts, build/flash workflows, and deterministic jitter rules.
 
-사용자는 만 5세 아이. 글자를 거의 못 읽는다는 전제로 UI가 설계돼 있다.
+---
+
+## Quick Reference Commands
+
+```bash
+# 1. Pack webapp after editing data/index.html
+bash tools/pack.sh
+
+# 2. Build firmware
+python3 -m platformio run
+
+# 3. Flash firmware to ESP32-S3
+python3 -m platformio run -t upload
+
+# 4. Flash LittleFS filesystem (Web App)
+python3 -m platformio run -t uploadfs
+
+# 5. Run deterministic algorithm tests
+python3 -m platformio test -e native
+```
+
+For detailed setup, environment instructions, and operational boundaries, see **`AGENT.md`**.
+
 
 ---
 
