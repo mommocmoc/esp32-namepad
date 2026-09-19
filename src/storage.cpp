@@ -37,17 +37,15 @@ static bool mount_sd(void) {
 
 static void scan_gallery(void) {
   s_latest_gallery_idx = 0;
-  if (!s_sd_ok) return;
+  if (!s_littlefs_ok) return;
 
-  if (!bsp_spi_lock(200)) return;
-
-  File dir = SD.open(GALLERY_DIR);
+  // Scan internal LittleFS /gallery
+  File dir = LittleFS.open(GALLERY_DIR);
   if (dir && dir.isDirectory()) {
     File file = dir.openNextFile();
     while (file) {
       if (!file.isDirectory()) {
         const char *name = file.name();
-        // Look for pattern like 0001.json or /gallery/0001.json
         const char *dot = strstr(name, ".json");
         if (dot) {
           const char *p = dot - 1;
@@ -62,74 +60,84 @@ static void scan_gallery(void) {
     }
   }
 
-  bsp_spi_unlock();
-  Serial.printf("[SD] Gallery scan complete, latest index: %d\n", s_latest_gallery_idx);
+  Serial.printf("[Storage] Internal Flash (LittleFS) gallery scan complete, latest index: %d\n", s_latest_gallery_idx);
 }
 
 bool storage_init(void) {
-  // 1) LittleFS
+  // 1) LittleFS (내장 플래시 7.8MB)
   if (LittleFS.begin(true)) {
     s_littlefs_ok = true;
-    Serial.println("[FS] LittleFS mounted successfully");
+    if (!LittleFS.exists(GALLERY_DIR)) {
+      LittleFS.mkdir(GALLERY_DIR);
+    }
+    scan_gallery();
+    size_t total = LittleFS.totalBytes();
+    size_t used = LittleFS.usedBytes();
+    Serial.printf("[FS] Internal Flash LittleFS mounted: %u KB used / %u KB total\n",
+                  (unsigned)(used / 1024), (unsigned)(total / 1024));
   } else {
     Serial.println("[FS] LittleFS mount failed");
   }
 
-  // 2) MicroSD card
+  // 2) MicroSD card (선택적 보조 백업)
   s_sd_ok = false;
-  for (int attempt = 1; attempt <= 3; attempt++) {
+  for (int attempt = 1; attempt <= 2; attempt++) {
     if (mount_sd()) {
       s_sd_ok = true;
-      Serial.printf("[SD] MicroSD mounted (attempt %d/3)\n", attempt);
+      Serial.println("[SD] MicroSD mounted (optional mirror enabled)");
       break;
     }
-    delay(100);
+    delay(50);
   }
 
-  if (s_sd_ok) {
-    scan_gallery();
-  } else {
-    Serial.println("[SD] MicroSD card not detected or mount failed");
+  if (!s_sd_ok) {
+    Serial.println("[Storage] MicroSD not present -> Pure internal flash mode active");
   }
 
   return s_littlefs_ok;
 }
 
 bool storage_save_to_gallery(const char *jsonStr, size_t length) {
-  if (!s_sd_ok) return false;
-
-  if (!bsp_spi_lock(500)) return false;
+  if (!s_littlefs_ok) return false;
 
   s_latest_gallery_idx++;
   char path[32];
   snprintf(path, sizeof(path), "%s/%04d.json", GALLERY_DIR, s_latest_gallery_idx);
 
-  File f = SD.open(path, FILE_WRITE);
+  // 1) 내장 플래시 LittleFS에 저장
+  File f = LittleFS.open(path, FILE_WRITE);
   bool written = false;
   if (f) {
     size_t w = f.write((const uint8_t *)jsonStr, length);
     f.close();
     written = (w == length);
-    Serial.printf("[SD] Saved drawing to %s (%u bytes)\n", path, (unsigned)w);
+    Serial.printf("[Storage] Saved to Internal Flash %s (%u bytes)\n", path, (unsigned)w);
   } else {
-    Serial.printf("[SD] Failed to open %s for writing\n", path);
+    Serial.printf("[Storage] Failed to open %s in LittleFS\n", path);
   }
 
-  bsp_spi_unlock();
+  // 2) SD 카드가 꽂혀 있으면 보조 미러링 복사
+  if (s_sd_ok && bsp_spi_lock(200)) {
+    File sdf = SD.open(path, FILE_WRITE);
+    if (sdf) {
+      sdf.write((const uint8_t *)jsonStr, length);
+      sdf.close();
+      Serial.printf("[Storage] Mirrored to SD %s\n", path);
+    }
+    bsp_spi_unlock();
+  }
+
   return written;
 }
 
 bool storage_load_last_drawing(Drawing &outDrawing) {
-  if (!s_sd_ok || s_latest_gallery_idx <= 0) return false;
-
-  if (!bsp_spi_lock(500)) return false;
+  if (!s_littlefs_ok || s_latest_gallery_idx <= 0) return false;
 
   char path[32];
   snprintf(path, sizeof(path), "%s/%04d.json", GALLERY_DIR, s_latest_gallery_idx);
 
-  File f = SD.open(path, FILE_READ);
+  File f = LittleFS.open(path, FILE_READ);
   if (!f) {
-    bsp_spi_unlock();
     return false;
   }
 
@@ -138,11 +146,10 @@ bool storage_load_last_drawing(Drawing &outDrawing) {
   f.read((uint8_t *)buf.data(), size);
   buf[size] = '\0';
   f.close();
-  bsp_spi_unlock();
 
   ParseResult res = parseDrawingJson(buf.data(), size, outDrawing);
   if (res == ParseResult::OK) {
-    Serial.printf("[SD] Restored last drawing from %s (%u strokes)\n", path, (unsigned)outDrawing.strokes.size());
+    Serial.printf("[Storage] Restored drawing from Internal Flash %s (%u strokes)\n", path, (unsigned)outDrawing.strokes.size());
     return true;
   }
 
@@ -150,7 +157,6 @@ bool storage_load_last_drawing(Drawing &outDrawing) {
 }
 
 void storage_load_sample_drawing(Drawing &outDrawing) {
-  // Sample drawing from index.html
   const char *sampleJson = 
     "{"
     "\"v\":1,\"w\":240,\"h\":320,\"bg\":\"#FFFFFF\",\"wig\":1,\"amp\":1.1,\"fps\":8,\"frames\":3,"

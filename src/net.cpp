@@ -1,6 +1,7 @@
 #include "net.h"
 #include "storage.h"
 #include <WiFi.h>
+#include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <ESPAsyncWebServer.h>
 #include <LittleFS.h>
@@ -11,78 +12,89 @@
 #elif __has_include("secrets.h")
 #include "secrets.h"
 #else
-#define WIFI_SSID "Cowcowwow"
-#define WIFI_PASS "11111111"
-#define MDNS_NAME "nanobanana"
+#define AP_SSID "roapad"
+#define AP_PASS "11221122"
+#define MDNS_NAME "roapad"
 #endif
 
 static AsyncWebServer server(80);
+static DNSServer dnsServer;
 static DrawingCallback s_drawingCb = nullptr;
-static char s_ip_str[24] = "0.0.0.0";
-static bool s_connected = false;
+static const IPAddress apIP(192, 168, 4, 1);
+static const IPAddress netMsk(255, 255, 255, 0);
 
 bool net_is_connected(void) {
-  return s_connected;
+  return true; // SoftAP is always active
 }
 
 const char *net_get_ip(void) {
-  return s_ip_str;
+  return "192.168.4.1";
+}
+
+static void send_index_html(AsyncWebServerRequest *request) {
+  if (LittleFS.exists("/index.html.gz")) {
+    AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
+    response->addHeader("Content-Encoding", "gzip");
+    request->send(response);
+  } else if (LittleFS.exists("/index.html")) {
+    request->send(LittleFS, "/index.html", "text/html");
+  } else {
+    request->send(404, "text/plain", "index.html not found in LittleFS");
+  }
 }
 
 void net_init(DrawingCallback onDrawingReceived) {
   s_drawingCb = onDrawingReceived;
 
-  Serial.println("\n[WiFi] Connecting to " WIFI_SSID "...");
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.println("\n[WiFi] Initializing SoftAP...");
+  WiFi.mode(WIFI_AP);
+  WiFi.softAPConfig(apIP, apIP, netMsk);
+  WiFi.softAP(AP_SSID, AP_PASS);
 
-  // Non-blocking / bounded wait in setup
-  unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
-    delay(250);
-    Serial.print(".");
-  }
+  Serial.printf("[WiFi] SoftAP Started: %s (Password: %s)\n", AP_SSID, AP_PASS);
+  Serial.printf("[WiFi] IP Address: %s\n", WiFi.softAPIP().toString().c_str());
 
-  if (WiFi.status() == WL_CONNECTED) {
-    s_connected = true;
-    snprintf(s_ip_str, sizeof(s_ip_str), "%s", WiFi.localIP().toString().c_str());
-    Serial.printf("\n[WiFi] Connected! IP: %s\n", s_ip_str);
+  // 1) DNS Server for Captive Portal (redirect all DNS queries to 192.168.4.1)
+  dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+  dnsServer.start(53, "*", apIP);
+  Serial.println("[DNS] Captive Portal DNS Server started on port 53");
 
-    if (MDNS.begin(MDNS_NAME)) {
-      Serial.printf("[mDNS] Responding as http://%s.local\n", MDNS_NAME);
-      MDNS.addService("http", "tcp", 80);
-    } else {
-      Serial.println("[mDNS] Failed to start responder");
-    }
+  // 2) mDNS Responder (http://roapad.local)
+  if (MDNS.begin(MDNS_NAME)) {
+    Serial.printf("[mDNS] Responding as http://%s.local\n", MDNS_NAME);
+    MDNS.addService("http", "tcp", 80);
   } else {
-    Serial.println("\n[WiFi] Connection timed out (STA mode active, will retry in background)");
+    Serial.println("[mDNS] Failed to start responder");
   }
 
-  // Configure CORS
+  // 3) Configure CORS
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Headers", "Content-Type");
 
-  // Route: OPTIONS preflight
-  server.onNotFound([](AsyncWebServerRequest *request) {
-    if (request->method() == HTTP_OPTIONS) {
-      request->send(200);
-    } else {
-      request->send(404, "text/plain", "Not Found");
-    }
-  });
-
   // Route: GET /
   server.on("/", HTTP_GET, [](AsyncWebServerRequest *request) {
-    if (LittleFS.exists("/index.html.gz")) {
-      AsyncWebServerResponse *response = request->beginResponse(LittleFS, "/index.html.gz", "text/html");
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-    } else if (LittleFS.exists("/index.html")) {
-      request->send(LittleFS, "/index.html", "text/html");
-    } else {
-      request->send(404, "text/plain", "index.html not found in LittleFS");
-    }
+    send_index_html(request);
+  });
+
+  // Routes: Captive Portal Auto-detection URLs
+  // Apple iOS / macOS Captive Network Assistant
+  server.on("/hotspot-detect.html", HTTP_GET, [](AsyncWebServerRequest *request) {
+    send_index_html(request);
+  });
+  // Android / ChromeOS Captive Portal Check
+  server.on("/generate_204", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->redirect("http://192.168.4.1/");
+  });
+  server.on("/gen_204", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->redirect("http://192.168.4.1/");
+  });
+  // Windows Captive Portal Check
+  server.on("/ncsi.txt", HTTP_GET, [](AsyncWebServerRequest *request) {
+    request->redirect("http://192.168.4.1/");
+  });
+  server.on("/canonical.html", HTTP_GET, [](AsyncWebServerRequest *request) {
+    send_index_html(request);
   });
 
   // Route: GET /health
@@ -137,23 +149,22 @@ void net_init(DrawingCallback onDrawingReceived) {
     }
   );
 
+  // Catch-all route: redirects any unknown domain/path to http://192.168.4.1/ (Captive Portal)
+  server.onNotFound([](AsyncWebServerRequest *request) {
+    if (request->method() == HTTP_OPTIONS) {
+      request->send(200);
+    } else if (request->method() == HTTP_GET) {
+      request->redirect("http://192.168.4.1/");
+    } else {
+      request->send(404, "text/plain", "Not Found");
+    }
+  });
+
   server.begin();
   Serial.println("[Web] HTTP Server started on port 80");
 }
 
 void net_poll(void) {
-  static unsigned long lastCheck = 0;
-  if (millis() - lastCheck > 5000) {
-    lastCheck = millis();
-    bool conn = (WiFi.status() == WL_CONNECTED);
-    if (conn != s_connected) {
-      s_connected = conn;
-      if (s_connected) {
-        snprintf(s_ip_str, sizeof(s_ip_str), "%s", WiFi.localIP().toString().c_str());
-        Serial.printf("[WiFi] Reconnected! IP: %s\n", s_ip_str);
-      } else {
-        Serial.println("[WiFi] Disconnected from AP");
-      }
-    }
-  }
+  // Process Captive Portal DNS requests
+  dnsServer.processNextRequest();
 }
