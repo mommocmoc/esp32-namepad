@@ -8,15 +8,9 @@
 #include <ArduinoJson.h>
 #include <string>
 
-#if __has_include("../secrets.h")
-#include "../secrets.h"
-#elif __has_include("secrets.h")
-#include "secrets.h"
-#else
-#define AP_SSID "roapad"
-#define AP_PASS "11221122"
+#define AP_SSID_DEFAULT "roapad-setup"
 #define MDNS_NAME "roapad"
-#endif
+#define CONFIG_PATH "/config.json"
 
 static AsyncWebServer server(80);
 static DNSServer dnsServer;
@@ -25,12 +19,67 @@ static SelectCallback s_selectCb = nullptr;
 static const IPAddress apIP(192, 168, 4, 1);
 static const IPAddress netMsk(255, 255, 255, 0);
 
-bool net_is_connected(void) {
-  return true; // SoftAP is always active
+static String s_ap_ssid = AP_SSID_DEFAULT;
+static String s_ap_pass = "";
+static bool s_is_configured = false;
+
+bool net_is_setup_done(void) {
+  return s_is_configured;
 }
 
-const char *net_get_ip(void) {
-  return "192.168.4.1";
+static void load_network_config(void) {
+  if (LittleFS.exists(CONFIG_PATH)) {
+    File f = LittleFS.open(CONFIG_PATH, "r");
+    if (f) {
+      JsonDocument doc;
+      DeserializationError err = deserializeJson(doc, f);
+      f.close();
+      if (!err) {
+        const char *pass = doc["pass"] | "";
+        const char *ssid = doc["ssid"] | "roapad";
+        if (strlen(pass) >= 8) {
+          s_ap_pass = String(pass);
+          s_ap_ssid = String(ssid);
+          s_is_configured = true;
+          Serial.printf("[WiFi] Config loaded: SSID=%s, Setup done: YES\n", s_ap_ssid.c_str());
+          return;
+        }
+      }
+    }
+  }
+  // Not configured yet (first boot/out-of-the-box): open Wi-Fi for setup
+  s_is_configured = false;
+  s_ap_ssid = "roapad-setup";
+  s_ap_pass = "";
+  Serial.println("[WiFi] First boot: roapad-setup (Open Wi-Fi for initial password configuration)");
+}
+
+void net_set_password(const String &new_pass) {
+  s_ap_pass = new_pass;
+  s_ap_ssid = "roapad";
+  s_is_configured = true;
+
+  JsonDocument doc;
+  doc["ssid"] = s_ap_ssid;
+  doc["pass"] = s_ap_pass;
+  doc["configured"] = true;
+
+  File f = LittleFS.open(CONFIG_PATH, "w");
+  if (f) {
+    serializeJson(doc, f);
+    f.close();
+    Serial.println("[WiFi] New password saved to LittleFS");
+  }
+}
+
+void net_reset_setup(void) {
+  if (LittleFS.exists(CONFIG_PATH)) {
+    LittleFS.remove(CONFIG_PATH);
+  }
+  s_is_configured = false;
+  s_ap_ssid = "roapad-setup";
+  s_ap_pass = "";
+  Serial.println("[WiFi] Reset to factory setup mode");
 }
 
 static void send_index_html(AsyncWebServerRequest *request) {
@@ -49,12 +98,19 @@ void net_init(DrawingCallback onDrawingReceived, SelectCallback onDrawingSelecte
   s_drawingCb = onDrawingReceived;
   s_selectCb = onDrawingSelected;
 
+  load_network_config();
+
   Serial.println("\n[WiFi] Initializing SoftAP...");
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(apIP, apIP, netMsk);
-  WiFi.softAP(AP_SSID, AP_PASS);
 
-  Serial.printf("[WiFi] SoftAP Started: %s (Password: %s)\n", AP_SSID, AP_PASS);
+  if (s_ap_pass.length() >= 8) {
+    WiFi.softAP(s_ap_ssid.c_str(), s_ap_pass.c_str());
+    Serial.printf("[WiFi] SoftAP Started: %s (Password: %s)\n", s_ap_ssid.c_str(), s_ap_pass.c_str());
+  } else {
+    WiFi.softAP(s_ap_ssid.c_str()); // Open Wi-Fi for setup
+    Serial.printf("[WiFi] SoftAP Started (OPEN SETUP): %s (No password)\n", s_ap_ssid.c_str());
+  }
   Serial.printf("[WiFi] IP Address: %s\n", WiFi.softAPIP().toString().c_str());
 
   // 1) DNS Server for Captive Portal (redirect all DNS queries to 192.168.4.1)
@@ -95,6 +151,67 @@ void net_init(DrawingCallback onDrawingReceived, SelectCallback onDrawingSelecte
   });
   server.on("/canonical.html", HTTP_GET, [](AsyncWebServerRequest *request) {
     send_index_html(request);
+  });
+
+  // Route: GET /setup/status
+  server.on("/setup/status", HTTP_GET, [](AsyncWebServerRequest *request) {
+    JsonDocument doc;
+    doc["configured"] = s_is_configured;
+    doc["ssid"] = s_ap_ssid;
+    String res;
+    serializeJson(doc, res);
+    request->send(200, "application/json", res);
+  });
+
+  // Route: POST /setup/password
+  server.on("/setup/password", HTTP_POST, [](AsyncWebServerRequest *request) {},
+    nullptr,
+    [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+      if (index == 0) {
+        if (request->_tempObject) delete static_cast<std::string *>(request->_tempObject);
+        request->_tempObject = new std::string();
+      }
+      if (request->_tempObject) {
+        static_cast<std::string *>(request->_tempObject)->append(reinterpret_cast<const char *>(data), len);
+      }
+      if (index + len >= total && request->_tempObject) {
+        std::string body = *static_cast<std::string *>(request->_tempObject);
+        delete static_cast<std::string *>(request->_tempObject);
+        request->_tempObject = nullptr;
+
+        JsonDocument doc;
+        DeserializationError err = deserializeJson(doc, body.c_str());
+        if (err || !doc["password"].is<const char *>()) {
+          request->send(400, "application/json", "{\"ok\":false,\"err\":\"invalid_json\"}");
+          return;
+        }
+
+        const char *new_pass = doc["password"].as<const char *>();
+        if (strlen(new_pass) < 8) {
+          request->send(400, "application/json", "{\"ok\":false,\"err\":\"pass_too_short\"}");
+          return;
+        }
+
+        net_set_password(new_pass);
+        request->send(200, "application/json", "{\"ok\":true,\"msg\":\"rebooting\"}");
+
+        // Delay 1.5s then restart ESP32 to start SoftAP with new WPA2 password
+        xTaskCreate([](void *) {
+          vTaskDelay(pdMS_TO_TICKS(1500));
+          ESP.restart();
+        }, "reboot", 2048, nullptr, 1, nullptr);
+      }
+    }
+  );
+
+  // Route: POST /setup/reset
+  server.on("/setup/reset", HTTP_POST, [](AsyncWebServerRequest *request) {
+    net_reset_setup();
+    request->send(200, "application/json", "{\"ok\":true,\"msg\":\"resetting\"}");
+    xTaskCreate([](void *) {
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      ESP.restart();
+    }, "reboot", 2048, nullptr, 1, nullptr);
   });
 
   // Route: GET /health
