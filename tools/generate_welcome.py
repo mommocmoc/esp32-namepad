@@ -1,6 +1,5 @@
 import json
 
-# Rainbow colors
 rainbow = [
     "#E8384F", # Red
     "#FF8A3D", # Orange
@@ -13,15 +12,12 @@ rainbow = [
     "#FF7EB6", # Pink
 ]
 
-# Character definitions: list of strokes per character in 0..1 box
 def get_char_strokes(char):
     c = char
     if c == 'W':
         return [[[0.0, 0.0], [0.25, 1.0], [0.5, 0.35], [0.75, 1.0], [1.0, 0.0]]]
     elif c == 'e':
-        return [
-            [[0.1, 0.62], [0.88, 0.62], [0.82, 0.32], [0.5, 0.25], [0.18, 0.4], [0.1, 0.65], [0.22, 0.95], [0.65, 1.0], [0.9, 0.88]]
-        ]
+        return [[[0.1, 0.62], [0.88, 0.62], [0.82, 0.32], [0.5, 0.25], [0.18, 0.4], [0.1, 0.65], [0.22, 0.95], [0.65, 1.0], [0.9, 0.88]]]
     elif c == 'l':
         return [[[0.45, 0.0], [0.45, 0.9], [0.7, 1.0]]]
     elif c == 'c':
@@ -67,29 +63,69 @@ def get_char_strokes(char):
         ]
     elif c == ':':
         return [
-            [[0.5, 0.4]], # dot 1
-            [[0.5, 0.75]] # dot 2
+            [[0.5, 0.4]],
+            [[0.5, 0.75]]
         ]
     elif c == ')':
         return [[[0.25, 0.05], [0.68, 0.32], [0.78, 0.52], [0.68, 0.75], [0.25, 1.02]]]
+    # Line 3 glyphs: C, o, n, e, c, t, W, i, -, F, s, u, p
+    elif c == 'C':
+        return [[[0.85, 0.25], [0.5, 0.0], [0.15, 0.28], [0.12, 0.72], [0.5, 1.0], [0.85, 0.75]]]
+    elif c == 'n':
+        return [
+            [[0.15, 0.35], [0.15, 1.0]],
+            [[0.15, 0.55], [0.45, 0.28], [0.85, 0.5], [0.85, 1.0]]
+        ]
+    elif c == 't':
+        return [
+            [[0.45, 0.1], [0.45, 0.9], [0.75, 1.0]],
+            [[0.15, 0.35], [0.75, 0.35]]
+        ]
+    elif c == 'W':
+        return [[[0.0, 0.0], [0.25, 1.0], [0.5, 0.35], [0.75, 1.0], [1.0, 0.0]]]
+    elif c == 'i':
+        return [
+            [[0.5, 0.15]],
+            [[0.5, 0.38], [0.5, 1.0]]
+        ]
+    elif c == '-':
+        return [[[0.2, 0.55], [0.8, 0.55]]]
+    elif c == 'F':
+        return [
+            [[0.2, 0.0], [0.2, 1.0]],
+            [[0.2, 0.0], [0.85, 0.0]],
+            [[0.2, 0.45], [0.7, 0.45]]
+        ]
+    elif c == 'r':
+        return [
+            [[0.2, 0.35], [0.2, 1.0]],
+            [[0.2, 0.55], [0.5, 0.3], [0.8, 0.38]]
+        ]
+    elif c == 'p':
+        return [
+            [[0.15, 0.35], [0.15, 1.28]],
+            [[0.15, 0.45], [0.55, 0.28], [0.85, 0.5], [0.85, 0.85], [0.55, 1.0], [0.15, 0.85]]
+        ]
+    elif c == 's':
+        return [[[0.8, 0.4], [0.5, 0.28], [0.2, 0.42], [0.5, 0.65], [0.8, 0.88], [0.5, 1.0], [0.18, 0.88]]]
+    elif c == 'u':
+        return [
+            [[0.15, 0.35], [0.15, 0.85], [0.5, 1.0], [0.82, 0.85]],
+            [[0.82, 0.35], [0.82, 1.0]]
+        ]
     return []
 
-def build_welcome_drawing():
+def build_three_line_welcome():
     strokes = []
-    
-    # Line 1: "Welcome,"
-    line1 = "Welcome,"
-    # Line 2: "I’m RoaPad :)"
-    line2 = "I’m RoaPad :)"
-    
-    def add_line(text, start_y, char_w, char_h, total_w, color_start):
+
+    def add_line(text, start_y, char_w, char_h, total_w, color_start, default_thick=5.0):
         start_x = (320 - total_w) / 2.0
         cur_x = start_x
         col_idx = color_start
         
         for ch in text:
             if ch == ' ':
-                cur_x += char_w * 0.75
+                cur_x += char_w * 0.7
                 continue
             
             c_strokes = get_char_strokes(ch)
@@ -97,10 +133,12 @@ def build_welcome_drawing():
             col_idx += 1
             
             cw = char_w
-            if ch in ('l', 'I', ',', "'", "’", ':', ')'):
+            if ch in ('l', 'I', ',', "'", "’", ':', ')', 'i', 't', '-'):
                 cw = char_w * 0.55
             elif ch in ('W', 'm'):
                 cw = char_w * 1.25
+            elif ch in ('C', 'F'):
+                cw = char_w * 0.95
                 
             for s in c_strokes:
                 pts = []
@@ -108,31 +146,36 @@ def build_welcome_drawing():
                     px = round(cur_x + pt[0] * cw, 1)
                     py = round(start_y + pt[1] * char_h, 1)
                     pts.extend([px, py])
-                thickness = 6.0 if len(pts) > 2 else 7.0
+                th = default_thick if len(pts) > 2 else (default_thick + 1.2)
                 strokes.append({
                     "c": col,
-                    "t": thickness,
+                    "t": th,
                     "p": pts
                 })
-            cur_x += cw + 4.5
+            cur_x += cw + 3.2
 
-    # Line 1: 195 width
-    add_line("Welcome,", start_y=42, char_w=20, char_h=46, total_w=195, color_start=0)
-    # Line 2: 245 width
-    add_line("I’m RoaPad :)", start_y=125, char_w=18, char_h=44, total_w=245, color_start=3)
-    
+    # Line 1: "Welcome," (char_w=17, char_h=38) -> total_w ~165
+    add_line("Welcome,", start_y=26, char_w=17, char_h=38, total_w=165, color_start=0, default_thick=5.5)
+
+    # Line 2: "I’m RoaPad :)" (char_w=16, char_h=36) -> total_w ~215
+    add_line("I’m RoaPad :)", start_y=88, char_w=16, char_h=36, total_w=215, color_start=3, default_thick=5.5)
+
+    # Line 3: "Connect Wi-Fi: roapad-setup" (char_w=8.5, char_h=22) -> total_w ~250
+    add_line("Connect Wi-Fi: roapad-setup", start_y=164, char_w=8.5, char_h=22, total_w=250, color_start=4, default_thick=3.5)
+
     # Sparkles & accents
     sparkles = [
-        {"c": "#FFC93C", "t": 6, "p": [30, 42, 38, 42]},
-        {"c": "#FFC93C", "t": 6, "p": [34, 36, 34, 48]},
-        {"c": "#FF7EB6", "t": 6, "p": [282, 45, 290, 45]},
-        {"c": "#FF7EB6", "t": 6, "p": [286, 39, 286, 51]},
-        {"c": "#7DC242", "t": 6, "p": [35, 195, 41, 202, 48, 198]},
-        {"c": "#3EA0F0", "t": 6, "p": [278, 195, 286, 195]},
-        {"c": "#3EA0F0", "t": 6, "p": [282, 189, 282, 201]},
+        {"c": "#FFC93C", "t": 4.5, "p": [36, 32, 44, 32]},
+        {"c": "#FFC93C", "t": 4.5, "p": [40, 26, 40, 38]},
+        {"c": "#FF7EB6", "t": 4.5, "p": [276, 34, 284, 34]},
+        {"c": "#FF7EB6", "t": 4.5, "p": [280, 28, 280, 40]},
+        {"c": "#4de2d6", "t": 4.0, "p": [26, 172, 32, 172]},
+        {"c": "#4de2d6", "t": 4.0, "p": [29, 168, 29, 176]},
+        {"c": "#ffd154", "t": 4.0, "p": [290, 172, 296, 172]},
+        {"c": "#ffd154", "t": 4.0, "p": [293, 168, 293, 176]},
     ]
     strokes.extend(sparkles)
-    
+
     return {
         "v": 1,
         "w": 320,
@@ -146,7 +189,7 @@ def build_welcome_drawing():
     }
 
 if __name__ == "__main__":
-    d = build_welcome_drawing()
+    d = build_three_line_welcome()
     with open("/Users/deute1615/wiggle-pad/welcome_drawing.json", "w") as f:
         json.dump(d, f, separators=(',', ':'))
-    print("Welcome drawing generated.")
+    print(f"Generated 3-line welcome drawing with {len(d['s'])} strokes.")
