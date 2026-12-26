@@ -11,7 +11,7 @@ This guide enables AI coding agents and autonomous developer tools to understand
 * The device runs a deterministic vector wiggle/jitter algorithm to animate strokes in real time.
 * Supports **Landscape (320×240, default)** and **Portrait (240×320)** canvas modes.
 * Touch gestures on the LCD screen allow browsing drawings (Swipe Left: Next, Swipe Right: Prev).
-* Standalone SoftAP (`roapad`, WPA2: `11221122`) with DNS Captive Portal serves the single-file web app directly from internal LittleFS flash.
+* On first boot the device starts an open setup SoftAP (`roapad-setup`) where the user configures their own WPA2 password (8+ chars, saved to LittleFS `/config.json`); thereafter it boots into the WPA2-protected SoftAP (`roapad`) with DNS Captive Portal serving the single-file web app directly from internal LittleFS flash.
 * Built-in 100-item FIFO rotation safeguards internal flash memory.
 
 ---
